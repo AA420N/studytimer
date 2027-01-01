@@ -1,0 +1,1576 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#060606" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>StudyTimer</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- Google Fonts (Inter + Noto Sans JP) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Sans+JP:wght@300;400;500;600&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            bgBase: '#060606',
+            cardBg: '#121212',
+            borderSubtle: 'rgba(255, 255, 255, 0.12)',
+            textMain: '#FFFFFF',
+            textMuted: '#888888',
+          },
+          fontFamily: {
+            sans: ['Inter', '"Noto Sans JP"', 'sans-serif'],
+            mono: ['Inter', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    /* ベース・タップ最適化 */
+    * {
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      background-color: #050505;
+      color: #FFFFFF;
+      overscroll-behavior-y: none;
+      min-height: 100%;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 日付・時刻入力のカレンダー/時計アイコンを白系に */
+    input[type="date"],
+    input[type="time"] {
+      color-scheme: dark;
+    }
+
+    /* タブパネル切り替え */
+    .tab-panel {
+      display: none;
+      animation: panelFade 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .tab-panel.active {
+      display: flex;
+    }
+    @keyframes panelFade {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* 円形タイマー本体 */
+    .timer-orb {
+      position: relative;
+      width: min(76vw, 296px);
+      height: min(76vw, 296px);
+      border-radius: 9999px;
+      background: radial-gradient(circle at 50% 38%, #181818 0%, #0C0C0C 68%, #070707 100%);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow:
+        0 20px 60px rgba(0, 0, 0, 0.9),
+        inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.4s ease, box-shadow 0.4s ease;
+      cursor: pointer;
+    }
+
+    .timer-orb:active {
+      transform: scale(0.975);
+    }
+
+    /* 外側に広がる柔らかい白光のハロー（呼吸アニメーション用） */
+    .timer-glow-aura {
+      position: absolute;
+      inset: -26px;
+      border-radius: 9999px;
+      background: radial-gradient(
+        circle,
+        rgba(255, 255, 255, 0.22) 0%,
+        rgba(255, 255, 255, 0.08) 42%,
+        rgba(255, 255, 255, 0) 72%
+      );
+      opacity: 0;
+      transform: scale(0.92);
+      filter: blur(18px);
+      pointer-events: none;
+      transition: opacity 0.7s ease, transform 0.7s ease;
+    }
+
+    /* 計測中のふわ〜っと呼吸するような白い光 */
+    .timer-wrapper.is-running .timer-orb {
+      border-color: rgba(255, 255, 255, 0.45);
+      animation: orbBreathShadow 3.6s ease-in-out infinite;
+    }
+
+    .timer-wrapper.is-running .timer-glow-aura {
+      opacity: 1;
+      animation: auraBreath 3.6s ease-in-out infinite;
+    }
+
+    @keyframes orbBreathShadow {
+      0%, 100% {
+        box-shadow:
+          0 0 28px rgba(255, 255, 255, 0.12),
+          0 0 64px rgba(255, 255, 255, 0.06),
+          inset 0 0 24px rgba(255, 255, 255, 0.04),
+          inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      }
+      50% {
+        box-shadow:
+          0 0 46px rgba(255, 255, 255, 0.30),
+          0 0 105px rgba(255, 255, 255, 0.14),
+          inset 0 0 38px rgba(255, 255, 255, 0.09),
+          inset 0 1px 0 rgba(255, 255, 255, 0.42);
+      }
+    }
+
+    @keyframes auraBreath {
+      0%, 100% {
+        opacity: 0.45;
+        transform: scale(0.94);
+      }
+      50% {
+        opacity: 0.98;
+        transform: scale(1.07);
+      }
+    }
+
+    /* スライドして保存トラック（縦方向） */
+    .slide-track {
+      position: relative;
+      width: 64px;
+      height: 112px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+      touch-action: none;
+      transition: border-color 0.2s ease, background-color 0.2s ease;
+    }
+
+    .slide-track.is-ready {
+      border-color: rgba(255, 255, 255, 0.55);
+      background: rgba(255, 255, 255, 0.10);
+    }
+
+    .slide-handle {
+      position: absolute;
+      top: 4px;
+      left: 4px;
+      width: 54px;
+      height: 54px;
+      border-radius: 9999px;
+      background: #FFFFFF;
+      color: #060606;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+      cursor: grab;
+      touch-action: none;
+      will-change: transform;
+    }
+
+    .slide-handle:active {
+      cursor: grabbing;
+    }
+
+    .slide-handle.snapping {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* 保存完了時のほのかなフラッシュ */
+    @keyframes savedPulse {
+      0% { transform: scale(1); filter: brightness(1); }
+      40% { transform: scale(0.96); filter: brightness(1.35); }
+      100% { transform: scale(1); filter: brightness(1); }
+    }
+    .orb-saved-flash {
+      animation: savedPulse 0.45s ease-out;
+    }
+
+    /* 下向きシェブロンの静かなアニメーション */
+    @keyframes gentleDown {
+      0%, 100% { transform: translateY(0); opacity: 0.35; }
+      50% { transform: translateY(4px); opacity: 0.8; }
+    }
+    .animate-gentle-down {
+      animation: gentleDown 2.2s ease-in-out infinite;
+    }
+
+    /* カスタムスクロールバー */
+    .subtle-scroll::-webkit-scrollbar {
+      width: 3px;
+    }
+    .subtle-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .subtle-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.16);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="font-sans antialiased bg-[#050505] text-white">
+  <!-- モバイル最適化コンテナ（最大480px・中央配置） -->
+  <div class="mx-auto min-h-dvh max-w-[480px] bg-bgBase relative flex flex-col border-x border-white/[0.04]">
+
+    <!-- ==================== タブ1：メイン画面（タイマー） ==================== -->
+    <main id="tab-timer" class="tab-panel active flex-1 flex-col items-center justify-between px-6 pt-10 pb-24">
+      <!-- 上部の静かな余白（必要に応じて極小ステータス） -->
+      <div class="w-full flex items-center justify-center h-6">
+        <span id="top-today-mini" class="text-[11px] tracking-[0.22em] text-textMuted uppercase tabular-nums">
+          TODAY 0M
+        </span>
+      </div>
+
+      <!-- 中央：呼吸する円形タイマーボタン -->
+      <div id="timer-wrapper" class="timer-wrapper relative flex items-center justify-center my-auto">
+        <div class="timer-glow-aura"></div>
+        <button
+          id="timer-orb-btn"
+          type="button"
+          aria-label="タイマーを開始または一時停止"
+          class="timer-orb flex flex-col items-center justify-center gap-2 focus:outline-none"
+        >
+          <span
+            id="timer-display"
+            class="font-mono text-[46px] sm:text-[50px] font-light tracking-[-0.02em] text-white tabular-nums leading-none"
+          >00:00:00</span>
+          <span
+            id="timer-state-label"
+            class="text-[11px] font-medium tracking-[0.26em] text-white/55 uppercase transition-colors"
+          >TAP TO START</span>
+        </button>
+      </div>
+
+      <!-- 下部：スライドして保存 ＆ リセット（計測中または0秒以上の一時停止時のみ表示） -->
+      <div class="w-full h-[176px] flex flex-col items-center justify-end">
+        <div
+          id="save-controls"
+          class="flex flex-col items-center gap-3 transition-all duration-300 opacity-0 pointer-events-none translate-y-3"
+        >
+          <!-- 縦方向スライドして保存UI -->
+          <div class="flex flex-col items-center gap-2">
+            <div id="slide-track" class="slide-track" aria-label="下にスライドして保存">
+              <!-- トラック下部の薄い下矢印ガイド -->
+              <div class="absolute bottom-3 left-0 right-0 flex justify-center pointer-events-none">
+                <svg class="w-4 h-4 text-white/50 animate-gentle-down" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
+                </svg>
+              </div>
+              <!-- ドラッグする白い丸ハンドル -->
+              <div id="slide-handle" class="slide-handle" role="button" tabindex="0" aria-label="下にドラッグして記録を保存">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
+                </svg>
+              </div>
+            </div>
+            <p id="slide-guide-text" class="text-[10px] tracking-[0.18em] text-textMuted uppercase">
+              下にスライドして保存
+            </p>
+          </div>
+
+          <!-- 破棄（リセット）用の控えめなテキストボタン -->
+          <button
+            id="btn-reset"
+            type="button"
+            class="text-[11px] tracking-[0.14em] text-white/35 hover:text-white/70 transition px-3 py-1"
+          >
+            リセット
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <!-- ==================== タブ2：記録・可視化画面 ==================== -->
+    <main id="tab-records" class="tab-panel flex-1 flex-col px-4 pt-7 pb-28 space-y-6 overflow-y-auto subtle-scroll">
+      <!-- 合計勉強時間カード（常に今日の合計を表示） -->
+      <section class="bg-cardBg border border-borderSubtle rounded-[32px] px-7 py-8 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <p id="summary-label" class="text-[11px] font-medium tracking-[0.18em] text-textMuted uppercase">
+            今日の合計勉強時間
+          </p>
+        </div>
+        <p id="summary-total" class="text-5xl font-light tracking-tight text-white tabular-nums pt-1">
+          0<span class="text-base text-textMuted font-normal ml-1">分</span>
+        </p>
+      </section>
+
+      <!-- グラフセクション -->
+      <section id="chart-swipe-area" class="bg-cardBg border border-borderSubtle rounded-[32px] px-6 py-7 space-y-5">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-xs font-medium tracking-[0.14em] text-white/85 uppercase">グラフ</h2>
+        </div>
+
+        <!-- 週ナビゲーション（左右スワイプでも切り替え可能） -->
+        <div class="flex items-center justify-between px-1">
+          <button
+            id="chart-prev-btn"
+            type="button"
+            aria-label="前の週"
+            class="w-8 h-8 rounded-full flex items-center justify-center text-neutral-400 hover:text-white hover:bg-white/[0.08] transition"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+            </svg>
+          </button>
+          <span id="chart-period-label" class="text-xs font-medium tracking-[0.08em] text-white/80 tabular-nums">
+            --/-- – --/--
+          </span>
+          <button
+            id="chart-next-btn"
+            type="button"
+            aria-label="次の週"
+            class="w-8 h-8 rounded-full flex items-center justify-center text-neutral-400 hover:text-white hover:bg-white/[0.08] transition"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="relative h-64 w-full">
+          <canvas id="studyChart"></canvas>
+        </div>
+      </section>
+
+      <!-- 一覧セクション（1日 / 1週間 / 1ヶ月 切り替え ＋ 日付左右スライド） -->
+      <section id="list-swipe-area" class="space-y-4">
+        <div class="flex items-center justify-between px-1">
+          <h2 class="text-xs font-medium tracking-[0.14em] text-white/85 uppercase">記録一覧</h2>
+          <!-- 小さい＋ボタン -->
+          <button
+            id="btn-open-add"
+            type="button"
+            aria-label="記録を手動追加"
+            class="w-7 h-7 rounded-full border border-white/[0.14] bg-white/[0.04] text-white/80 hover:text-white hover:bg-white/[0.12] flex items-center justify-center transition"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- 期間切り替えタブ（白黒コントラストを明確に固定） -->
+        <div class="grid grid-cols-3 gap-1.5 p-1.5 rounded-[22px] bg-cardBg border border-borderSubtle">
+          <button
+            type="button"
+            data-list-range="day"
+            class="list-range-btn py-2.5 rounded-2xl text-xs font-semibold bg-white text-black transition"
+          >1日</button>
+          <button
+            type="button"
+            data-list-range="week"
+            class="list-range-btn py-2.5 rounded-2xl text-xs font-medium bg-transparent text-neutral-400 hover:text-white transition"
+          >1週間</button>
+          <button
+            type="button"
+            data-list-range="month"
+            class="list-range-btn py-2.5 rounded-2xl text-xs font-medium bg-transparent text-neutral-400 hover:text-white transition"
+          >1ヶ月</button>
+        </div>
+
+        <!-- 日付切り替えバー（1日表示時は日単位、週・月表示時は期間単位で左右スライド） -->
+        <div class="flex items-center justify-between bg-cardBg border border-borderSubtle rounded-[22px] px-3 py-2">
+          <button
+            id="list-prev-btn"
+            type="button"
+            aria-label="前の日付"
+            class="w-9 h-9 rounded-full flex items-center justify-center text-neutral-400 hover:text-white hover:bg-white/[0.08] transition"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+            </svg>
+          </button>
+          <div class="text-center">
+            <span id="list-date-label" class="text-xs font-medium tracking-[0.08em] text-white tabular-nums">
+              今日
+            </span>
+          </div>
+          <button
+            id="list-next-btn"
+            type="button"
+            aria-label="次の日付"
+            class="w-9 h-9 rounded-full flex items-center justify-center text-neutral-400 hover:text-white hover:bg-white/[0.08] transition"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- ログリスト -->
+        <div id="logs-container" class="bg-cardBg border border-borderSubtle rounded-[32px] divide-y divide-white/[0.08] overflow-hidden">
+          <!-- JSで動的生成 -->
+        </div>
+        <div id="logs-empty" class="hidden py-14 text-center bg-cardBg border border-borderSubtle rounded-[32px]">
+          <p class="text-xs text-neutral-500 tracking-wider">この期間の記録はまだありません</p>
+        </div>
+      </section>
+
+      <!-- データ管理セクション（端末間移行用の保存 / アップロード） -->
+      <section class="pt-2 pb-2 space-y-3">
+        <div class="flex items-center justify-between px-1">
+          <h2 class="text-[11px] font-medium tracking-[0.16em] text-neutral-500 uppercase">データ管理</h2>
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button
+            id="btn-export-data"
+            type="button"
+            class="flex items-center justify-center gap-2 py-3 rounded-[20px] bg-cardBg border border-borderSubtle text-xs font-medium text-white/80 hover:text-white hover:bg-white/[0.06] transition"
+          >
+            <svg class="w-3.5 h-3.5 text-white/60" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4" />
+            </svg>
+            <span>データを保存</span>
+          </button>
+          <button
+            id="btn-import-data"
+            type="button"
+            class="flex items-center justify-center gap-2 py-3 rounded-[20px] bg-cardBg border border-borderSubtle text-xs font-medium text-white/80 hover:text-white hover:bg-white/[0.06] transition"
+          >
+            <svg class="w-3.5 h-3.5 text-white/60" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M17 8l-5-5m0 0L7 8m5-5v12" />
+            </svg>
+            <span>読み込み</span>
+          </button>
+        </div>
+        <input id="import-file-input" type="file" accept="application/json,.json" class="hidden" />
+      </section>
+    </main>
+
+    <!-- ==================== 下部固定2タブナビゲーション ==================== -->
+    <nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[480px] bg-bgBase/90 backdrop-blur-xl border-t border-white/[0.08] z-30 pb-[env(safe-area-inset-bottom)]">
+      <div class="grid grid-cols-2 h-16">
+        <button
+          type="button"
+          data-tab="tab-timer"
+          class="nav-btn active flex flex-col items-center justify-center gap-1 text-white transition"
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 7v5l3 2" />
+          </svg>
+          <span class="text-[10px] font-medium tracking-[0.12em]">タイマー</span>
+        </button>
+
+        <button
+          type="button"
+          data-tab="tab-records"
+          class="nav-btn flex flex-col items-center justify-center gap-1 text-white/40 hover:text-white/75 transition"
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M7 16V9m5 7V5m5 11v-4" />
+          </svg>
+          <span class="text-[10px] font-medium tracking-[0.12em]">記録</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- トースト通知 -->
+    <div id="toast" class="fixed top-8 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 -translate-y-2 transition-all duration-200">
+      <div id="toast-text" class="bg-white text-black text-xs font-medium tracking-[0.1em] px-5 py-2.5 rounded-full shadow-2xl">
+        保存しました
+      </div>
+    </div>
+
+    <!-- カスタム確認モーダル（alert/confirm不使用） -->
+    <div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-6">
+      <div class="bg-[#141414] border border-white/[0.14] rounded-3xl p-6 max-w-[300px] w-full space-y-5 shadow-2xl">
+        <p id="confirm-message" class="text-sm text-white/90 text-center leading-relaxed"></p>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button id="confirm-cancel" type="button" class="py-2.5 rounded-full border border-white/[0.14] text-xs font-medium text-white/75 hover:bg-white/[0.06] transition">
+            キャンセル
+          </button>
+          <button id="confirm-ok" type="button" class="py-2.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-white/90 transition">
+            実行
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 勉強時間修正モーダル（モノトーン） -->
+    <div id="edit-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-6">
+      <div class="bg-[#141414] border border-white/[0.14] rounded-[28px] p-6 max-w-[320px] w-full space-y-5 shadow-2xl">
+        <p class="text-xs font-medium tracking-[0.16em] text-white/80 text-center uppercase">勉強時間を修正</p>
+        <p id="edit-date-label" class="text-[11px] text-neutral-400 text-center tabular-nums -mt-3"></p>
+
+        <div class="grid grid-cols-2 gap-3">
+          <label class="space-y-1.5">
+            <span class="block text-[10px] tracking-[0.12em] text-neutral-400">時間</span>
+            <input
+              id="edit-hours"
+              type="number"
+              min="0"
+              max="23"
+              inputmode="numeric"
+              class="w-full bg-[#0A0A0A] border border-white/[0.14] rounded-2xl px-3 py-2.5 text-center text-lg font-light text-white tabular-nums focus:outline-none focus:border-white/50"
+            />
+          </label>
+          <label class="space-y-1.5">
+            <span class="block text-[10px] tracking-[0.12em] text-neutral-400">分</span>
+            <input
+              id="edit-minutes"
+              type="number"
+              min="0"
+              max="59"
+              inputmode="numeric"
+              class="w-full bg-[#0A0A0A] border border-white/[0.14] rounded-2xl px-3 py-2.5 text-center text-lg font-light text-white tabular-nums focus:outline-none focus:border-white/50"
+            />
+          </label>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <button id="edit-cancel" type="button" class="py-2.5 rounded-full border border-white/[0.14] text-xs font-medium text-white/75 hover:bg-white/[0.06] transition">
+            キャンセル
+          </button>
+          <button id="edit-save" type="button" class="py-2.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-white/90 transition">
+            保存
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 記録の手動追加モーダル（修正モーダルのデザインを拡張） -->
+    <div id="add-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-6">
+      <div class="bg-[#141414] border border-white/[0.14] rounded-[28px] p-6 max-w-[320px] w-full space-y-5 shadow-2xl">
+        <p class="text-xs font-medium tracking-[0.16em] text-white/80 text-center uppercase">記録を追加</p>
+
+        <div class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <label class="space-y-1.5">
+              <span class="block text-[10px] tracking-[0.12em] text-neutral-400">日付</span>
+              <input
+                id="add-date"
+                type="date"
+                class="w-full bg-[#0A0A0A] border border-white/[0.14] rounded-2xl px-2.5 py-2.5 text-center text-xs font-light text-white tabular-nums focus:outline-none focus:border-white/50"
+              />
+            </label>
+            <label class="space-y-1.5">
+              <span class="block text-[10px] tracking-[0.12em] text-neutral-400">開始時刻</span>
+              <input
+                id="add-start-time"
+                type="time"
+                class="w-full bg-[#0A0A0A] border border-white/[0.14] rounded-2xl px-2.5 py-2.5 text-center text-xs font-light text-white tabular-nums focus:outline-none focus:border-white/50"
+              />
+            </label>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <label class="space-y-1.5">
+              <span class="block text-[10px] tracking-[0.12em] text-neutral-400">時間</span>
+              <input
+                id="add-hours"
+                type="number"
+                min="0"
+                max="23"
+                value="0"
+                inputmode="numeric"
+                class="w-full bg-[#0A0A0A] border border-white/[0.14] rounded-2xl px-3 py-2.5 text-center text-lg font-light text-white tabular-nums focus:outline-none focus:border-white/50"
+              />
+            </label>
+            <label class="space-y-1.5">
+              <span class="block text-[10px] tracking-[0.12em] text-neutral-400">分</span>
+              <input
+                id="add-minutes"
+                type="number"
+                min="0"
+                max="59"
+                value="30"
+                inputmode="numeric"
+                class="w-full bg-[#0A0A0A] border border-white/[0.14] rounded-2xl px-3 py-2.5 text-center text-lg font-light text-white tabular-nums focus:outline-none focus:border-white/50"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <button id="add-cancel" type="button" class="py-2.5 rounded-full border border-white/[0.14] text-xs font-medium text-white/75 hover:bg-white/[0.06] transition">
+            キャンセル
+          </button>
+          <button id="add-save" type="button" class="py-2.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-white/90 transition">
+            追加
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * StudyTimer - 完全モノトーン＆ミニマル勉強時間記録アプリ
+     * 保存先: localStorage
+     *  - monotone_study_logs: [{ id, startTime, endTime, durationSec }]
+     *  - monotone_study_timer_state: { isRunning, startTime, elapsedSec, sessionStartTime }
+     */
+    const STORAGE_KEYS = {
+      LOGS: 'monotone_study_logs',
+      TIMER: 'monotone_study_timer_state',
+    };
+
+    // 状態変数
+    let logs = [];
+    let timerState = {
+      isRunning: false,
+      startTime: null,         // 直近の開始タイムスタンプ (ms)
+      elapsedSec: 0,           // 一時停止までに積み上がった秒数
+      sessionStartTime: null,  // その計測セッションを最初に開始した時刻 (ms)
+    };
+
+    let currentListRange = 'day';   // 'day' | 'week' | 'month'
+    let chartWeekOffset = 0;        // 0 = 今週（日曜始まり）、-1 = 先週
+    let listDateOffset = 0;         // 0 = 今日/今週/今月、-1 = 前日/先週/先月
+
+    let tickInterval = null;
+    let studyChart = null;
+    let toastTimer = null;
+    let confirmHandler = null;
+    let editingLogId = null;
+
+    // ------------------------------------------------------------
+    // 初期化
+    // ------------------------------------------------------------
+    function init() {
+      loadStorage();
+      bindTabEvents();
+      bindTimerEvents();
+      bindSlideToSave();
+      bindRecordEvents();
+      bindModalEvents();
+      bindDataTransferEvents();
+
+      renderTimerUI();
+      updateTopTodayMini();
+
+      // リロード時に計測中だった場合、ズレなく即座に再開
+      if (timerState.isRunning && timerState.startTime) {
+        startTicker();
+      }
+    }
+
+    function loadStorage() {
+      try {
+        const rawLogs = localStorage.getItem(STORAGE_KEYS.LOGS);
+        const rawTimer = localStorage.getItem(STORAGE_KEYS.TIMER);
+        if (rawLogs) logs = JSON.parse(rawLogs);
+        if (rawTimer) timerState = { ...timerState, ...JSON.parse(rawTimer) };
+      } catch (err) {
+        console.error('Storage load error:', err);
+      }
+    }
+
+    function saveLogs() {
+      localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(logs));
+    }
+
+    function saveTimerState() {
+      localStorage.setItem(STORAGE_KEYS.TIMER, JSON.stringify(timerState));
+    }
+
+    // ------------------------------------------------------------
+    // 計測ロジック（Date.now() 差分方式）
+    // ------------------------------------------------------------
+    function getElapsedSec() {
+      if (timerState.isRunning && timerState.startTime) {
+        const diff = Math.floor((Date.now() - timerState.startTime) / 1000);
+        return timerState.elapsedSec + Math.max(0, diff);
+      }
+      return timerState.elapsedSec;
+    }
+
+    function startTicker() {
+      stopTicker();
+      tickInterval = setInterval(updateTimerDisplay, 200);
+    }
+
+    function stopTicker() {
+      if (tickInterval) {
+        clearInterval(tickInterval);
+        tickInterval = null;
+      }
+    }
+
+    function toggleTimer() {
+      if (timerState.isRunning) {
+        // 一時停止
+        timerState.elapsedSec = getElapsedSec();
+        timerState.isRunning = false;
+        timerState.startTime = null;
+        saveTimerState();
+        stopTicker();
+      } else {
+        // 開始 / 再開
+        const now = Date.now();
+        if (!timerState.sessionStartTime) {
+          timerState.sessionStartTime = now;
+        }
+        timerState.startTime = now;
+        timerState.isRunning = true;
+        saveTimerState();
+        startTicker();
+      }
+      renderTimerUI();
+    }
+
+    function saveCurrentSession() {
+      const totalSec = getElapsedSec();
+      if (totalSec < 1) {
+        showToast('1秒以上計測してください');
+        return false;
+      }
+
+      const endTime = Date.now();
+      // 保存時点から計測時間分だけ遡って開始時刻を設定（古いsessionStartTimeの残留による日付ズレを防止）
+      const startTime = endTime - totalSec * 1000;
+
+      logs.unshift({
+        id: 'log_' + endTime,
+        startTime,
+        endTime,
+        durationSec: totalSec,
+      });
+      saveLogs();
+
+      // タイマー状態を完全リセット
+      timerState = {
+        isRunning: false,
+        startTime: null,
+        elapsedSec: 0,
+        sessionStartTime: null,
+      };
+      saveTimerState();
+      stopTicker();
+
+      // 円形ボタンに静かな保存完了フラッシュ
+      const orb = document.getElementById('timer-orb-btn');
+      orb.classList.remove('orb-saved-flash');
+      void orb.offsetWidth;
+      orb.classList.add('orb-saved-flash');
+
+      renderTimerUI();
+      updateTopTodayMini();
+      showToast('保存しました');
+      return true;
+    }
+
+    function resetTimerSession() {
+      if (getElapsedSec() === 0 && !timerState.isRunning) return;
+      openConfirm('計測中の時間を破棄してリセットしますか？', 'リセット', () => {
+        timerState = {
+          isRunning: false,
+          startTime: null,
+          elapsedSec: 0,
+          sessionStartTime: null,
+        };
+        saveTimerState();
+        stopTicker();
+        renderTimerUI();
+        showToast('リセットしました');
+      });
+    }
+
+    // ------------------------------------------------------------
+    // タイマー画面UI更新
+    // ------------------------------------------------------------
+    function updateTimerDisplay() {
+      const sec = getElapsedSec();
+      document.getElementById('timer-display').textContent = formatHMS(sec);
+    }
+
+    function renderTimerUI() {
+      updateTimerDisplay();
+
+      const wrapper = document.getElementById('timer-wrapper');
+      const stateLabel = document.getElementById('timer-state-label');
+      const saveControls = document.getElementById('save-controls');
+      const hasProgress = timerState.isRunning || timerState.elapsedSec > 0;
+
+      if (timerState.isRunning) {
+        wrapper.classList.add('is-running');
+        stateLabel.textContent = 'STOP';
+        stateLabel.className = 'text-[11px] font-medium tracking-[0.28em] text-white/80 uppercase transition-colors';
+      } else {
+        wrapper.classList.remove('is-running');
+        stateLabel.textContent = timerState.elapsedSec > 0 ? 'RESUME' : 'TAP TO START';
+        stateLabel.className = 'text-[11px] font-medium tracking-[0.26em] text-white/50 uppercase transition-colors';
+      }
+
+      if (hasProgress) {
+        saveControls.classList.remove('opacity-0', 'pointer-events-none', 'translate-y-3');
+        saveControls.classList.add('opacity-100', 'translate-y-0');
+      } else {
+        saveControls.classList.add('opacity-0', 'pointer-events-none', 'translate-y-3');
+        saveControls.classList.remove('opacity-100', 'translate-y-0');
+      }
+    }
+
+    function getTodayTotalSec() {
+      const now = new Date();
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const endOfToday = startOfToday + 86400000;
+      return logs
+        .filter(l => (l.startTime || l.endTime) >= startOfToday && (l.startTime || l.endTime) < endOfToday)
+        .reduce((acc, l) => acc + (l.durationSec || 0), 0);
+    }
+
+    function updateTopTodayMini() {
+      const totalSec = getTodayTotalSec();
+      const totalMins = Math.floor(totalSec / 60);
+      const h = Math.floor(totalMins / 60);
+      const m = totalMins % 60;
+      const text = h > 0 ? (m > 0 ? `TODAY ${h}H${m}M` : `TODAY ${h}H`) : `TODAY ${m}M`;
+      document.getElementById('top-today-mini').textContent = text;
+    }
+
+    // ------------------------------------------------------------
+    // 下にスライドして保存（Pointer Events + マウス/タッチ両対応）
+    // ------------------------------------------------------------
+    function bindSlideToSave() {
+      const track = document.getElementById('slide-track');
+      const handle = document.getElementById('slide-handle');
+      const guideText = document.getElementById('slide-guide-text');
+
+      let dragging = false;
+      let startY = 0;
+      let currentY = 0;
+      const MAX_TRAVEL = 48; // track height (112) - handle height (54) - padding (10)
+      const THRESHOLD = 38;
+
+      const onPointerDown = (e) => {
+        if (!timerState.isRunning && timerState.elapsedSec <= 0) return;
+        dragging = true;
+        startY = e.clientY;
+        currentY = 0;
+        handle.classList.remove('snapping');
+        handle.setPointerCapture(e.pointerId);
+      };
+
+      const onPointerMove = (e) => {
+        if (!dragging) return;
+        const delta = Math.max(0, Math.min(MAX_TRAVEL, e.clientY - startY));
+        currentY = delta;
+        handle.style.transform = `translateY(${delta}px)`;
+
+        if (delta >= THRESHOLD) {
+          track.classList.add('is-ready');
+          guideText.textContent = '指を離して保存';
+        } else {
+          track.classList.remove('is-ready');
+          guideText.textContent = '下にスライドして保存';
+        }
+      };
+
+      const endDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        handle.classList.add('snapping');
+
+        if (currentY >= THRESHOLD) {
+          saveCurrentSession();
+        }
+
+        handle.style.transform = 'translateY(0px)';
+        track.classList.remove('is-ready');
+        guideText.textContent = '下にスライドして保存';
+      };
+
+      handle.addEventListener('pointerdown', onPointerDown);
+      handle.addEventListener('pointermove', onPointerMove);
+      handle.addEventListener('pointerup', endDrag);
+      handle.addEventListener('pointercancel', endDrag);
+    }
+
+    // ------------------------------------------------------------
+    // タブ・ボタンイベント
+    // ------------------------------------------------------------
+    function bindTabEvents() {
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const targetId = btn.dataset.tab;
+          document.querySelectorAll('.nav-btn').forEach(b => {
+            b.classList.remove('active', 'text-white');
+            b.classList.add('text-white/40');
+          });
+          btn.classList.add('active', 'text-white');
+          btn.classList.remove('text-white/40');
+
+          document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+          document.getElementById(targetId).classList.add('active');
+
+          if (targetId === 'tab-records') {
+            renderRecordsView();
+          }
+        });
+      });
+    }
+
+    function bindTimerEvents() {
+      document.getElementById('timer-orb-btn').addEventListener('click', toggleTimer);
+      document.getElementById('btn-reset').addEventListener('click', resetTimerSession);
+
+      // バックグラウンド復帰時に即時再描画
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          updateTimerDisplay();
+        }
+      });
+    }
+
+    function bindRecordEvents() {
+      // 手動追加ボタン
+      document.getElementById('btn-open-add').addEventListener('click', openAddModal);
+
+      // 一覧期間切り替え（1日 / 1週間 / 1ヶ月）
+      document.querySelectorAll('.list-range-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentListRange = btn.dataset.listRange;
+          listDateOffset = 0;
+          updateListRangeTabUI();
+          renderSummaryAndList();
+        });
+      });
+
+      // グラフ前後切り替えボタン（1週間のみ）
+      document.getElementById('chart-prev-btn').addEventListener('click', () => {
+        chartWeekOffset -= 1;
+        renderChart();
+      });
+      document.getElementById('chart-next-btn').addEventListener('click', () => {
+        chartWeekOffset += 1;
+        renderChart();
+      });
+
+      // 一覧前後切り替えボタン
+      document.getElementById('list-prev-btn').addEventListener('click', () => {
+        listDateOffset -= 1;
+        renderSummaryAndList();
+      });
+      document.getElementById('list-next-btn').addEventListener('click', () => {
+        listDateOffset += 1;
+        renderSummaryAndList();
+      });
+
+      // 左右スワイプ判定ヘルパー
+      const attachHorizontalSwipe = (el, onLeft, onRight) => {
+        let startX = 0;
+        let startY = 0;
+        el.addEventListener('touchstart', (e) => {
+          if (e.touches.length !== 1) return;
+          startX = e.touches[0].clientX;
+          startY = e.touches[0].clientY;
+        }, { passive: true });
+        el.addEventListener('touchend', (e) => {
+          if (e.changedTouches.length !== 1) return;
+          const dx = e.changedTouches[0].clientX - startX;
+          const dy = e.changedTouches[0].clientY - startY;
+          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+            if (dx < 0) onLeft();
+            else onRight();
+          }
+        }, { passive: true });
+      };
+
+      // グラフエリア左右スワイプ（1週間のみ）
+      attachHorizontalSwipe(
+        document.getElementById('chart-swipe-area'),
+        () => {
+          chartWeekOffset += 1;
+          renderChart();
+        },
+        () => {
+          chartWeekOffset -= 1;
+          renderChart();
+        }
+      );
+
+      // 一覧エリア左右スワイプ
+      attachHorizontalSwipe(
+        document.getElementById('list-swipe-area'),
+        () => {
+          listDateOffset += 1;
+          renderSummaryAndList();
+        },
+        () => {
+          listDateOffset -= 1;
+          renderSummaryAndList();
+        }
+      );
+    }
+
+    function updateListRangeTabUI() {
+      document.querySelectorAll('.list-range-btn').forEach(b => {
+        if (b.dataset.listRange === currentListRange) {
+          b.className = 'list-range-btn py-2.5 rounded-2xl text-xs font-semibold bg-white text-black transition';
+        } else {
+          b.className = 'list-range-btn py-2.5 rounded-2xl text-xs font-medium bg-transparent text-neutral-400 hover:text-white transition';
+        }
+      });
+    }
+
+    function bindModalEvents() {
+      document.getElementById('confirm-cancel').addEventListener('click', closeConfirm);
+      document.getElementById('confirm-ok').addEventListener('click', () => {
+        if (typeof confirmHandler === 'function') confirmHandler();
+        closeConfirm();
+      });
+
+      document.getElementById('edit-cancel').addEventListener('click', closeEditModal);
+      document.getElementById('edit-save').addEventListener('click', saveEditedLog);
+      document.getElementById('edit-modal').addEventListener('click', (e) => {
+        if (e.target.id === 'edit-modal') closeEditModal();
+      });
+
+      document.getElementById('add-cancel').addEventListener('click', closeAddModal);
+      document.getElementById('add-save').addEventListener('click', saveAddedLog);
+      document.getElementById('add-modal').addEventListener('click', (e) => {
+        if (e.target.id === 'add-modal') closeAddModal();
+      });
+    }
+
+    // ------------------------------------------------------------
+    // データ保存（エクスポート） / 読み込み（インポート）
+    // ------------------------------------------------------------
+    function bindDataTransferEvents() {
+      const exportBtn = document.getElementById('btn-export-data');
+      const importBtn = document.getElementById('btn-import-data');
+      const fileInput = document.getElementById('import-file-input');
+
+      exportBtn.addEventListener('click', () => {
+        const payload = {
+          app: 'StudyTimer',
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          logs,
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `studytimer_backup_${formatDateKey(new Date())}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('データを保存しました');
+      });
+
+      importBtn.addEventListener('click', () => {
+        fileInput.value = '';
+        fileInput.click();
+      });
+
+      fileInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(String(reader.result));
+            const importedLogs = Array.isArray(parsed) ? parsed : parsed.logs;
+            if (!Array.isArray(importedLogs)) {
+              showToast('ファイル形式が正しくありません');
+              return;
+            }
+
+            const validLogs = importedLogs.filter(
+              item => item && typeof item.startTime === 'number' && typeof item.durationSec === 'number'
+            );
+
+            openConfirm(
+              `${validLogs.length}件の記録を読み込みますか？\n現在のデータは上書きされます。`,
+              '読み込む',
+              () => {
+                logs = validLogs.sort((a, b) => b.startTime - a.startTime);
+                saveLogs();
+                updateTopTodayMini();
+                renderRecordsView();
+                showToast('データを読み込みました');
+              }
+            );
+          } catch (err) {
+            console.error('Import error:', err);
+            showToast('読み込みに失敗しました');
+          }
+        };
+        reader.readAsText(file);
+      });
+    }
+
+    // ------------------------------------------------------------
+    // 勉強時間修正モーダル
+    // ------------------------------------------------------------
+    function openEditModal(log) {
+      editingLogId = log.id;
+      const totalMin = Math.round((log.durationSec || 0) / 60);
+      document.getElementById('edit-hours').value = Math.floor(totalMin / 60);
+      document.getElementById('edit-minutes').value = totalMin % 60;
+      document.getElementById('edit-date-label').textContent =
+        `${formatShortDate(log.startTime)}  ${formatHM(log.startTime)} – ${formatHM(log.endTime || (log.startTime + log.durationSec * 1000))}`;
+
+      const modal = document.getElementById('edit-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeEditModal() {
+      editingLogId = null;
+      const modal = document.getElementById('edit-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function saveEditedLog() {
+      if (!editingLogId) return;
+      const idx = logs.findIndex(item => item.id === editingLogId);
+      if (idx === -1) {
+        closeEditModal();
+        return;
+      }
+
+      const h = Math.max(0, parseInt(document.getElementById('edit-hours').value || '0', 10));
+      const m = Math.max(0, Math.min(59, parseInt(document.getElementById('edit-minutes').value || '0', 10)));
+      const newDurationSec = Math.max(60, (h * 60 + m) * 60);
+
+      logs[idx].durationSec = newDurationSec;
+      logs[idx].endTime = logs[idx].startTime + newDurationSec * 1000;
+      saveLogs();
+      closeEditModal();
+      updateTopTodayMini();
+      renderRecordsView();
+      showToast('修正しました');
+    }
+
+    // ------------------------------------------------------------
+    // 記録の手動追加モーダル
+    // ------------------------------------------------------------
+    function openAddModal() {
+      const now = new Date();
+      // 1日表示中は表示している日付をデフォルトに設定
+      const defaultDate = currentListRange === 'day'
+        ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + listDateOffset)
+        : now;
+
+      document.getElementById('add-date').value = formatDateKey(defaultDate);
+      document.getElementById('add-start-time').value = formatHM(now.getTime());
+      document.getElementById('add-hours').value = 0;
+      document.getElementById('add-minutes').value = 30;
+
+      const modal = document.getElementById('add-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeAddModal() {
+      const modal = document.getElementById('add-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function saveAddedLog() {
+      const dateStr = document.getElementById('add-date').value;
+      const timeStr = document.getElementById('add-start-time').value;
+      const h = Math.max(0, parseInt(document.getElementById('add-hours').value || '0', 10));
+      const m = Math.max(0, Math.min(59, parseInt(document.getElementById('add-minutes').value || '0', 10)));
+      const durationSec = (h * 60 + m) * 60;
+
+      if (!dateStr || !timeStr) {
+        showToast('日付と開始時刻を入力してください');
+        return;
+      }
+      if (durationSec < 60) {
+        showToast('1分以上で入力してください');
+        return;
+      }
+
+      const [year, month, day] = dateStr.split('-').map(Number);
+      const [hour, minute] = timeStr.split(':').map(Number);
+      const startTime = new Date(year, month - 1, day, hour, minute, 0, 0).getTime();
+      const endTime = startTime + durationSec * 1000;
+
+      logs.unshift({
+        id: 'log_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+        startTime,
+        endTime,
+        durationSec,
+      });
+      saveLogs();
+      closeAddModal();
+      updateTopTodayMini();
+      renderRecordsView();
+      showToast('追加しました');
+    }
+
+    // ------------------------------------------------------------
+    // 記録・グラフ描画
+    // ------------------------------------------------------------
+    function renderRecordsView() {
+      renderSummaryAndList();
+      renderChart();
+    }
+
+    function getListBounds() {
+      const now = new Date();
+      let start, end, label;
+
+      if (currentListRange === 'day') {
+        start = new Date(now.getFullYear(), now.getMonth(), now.getDate() + listDateOffset, 0, 0, 0, 0);
+        end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1, 0, 0, 0, 0);
+        const w = ['日', '月', '火', '水', '木', '金', '土'][start.getDay()];
+        const base = `${start.getMonth() + 1}/${start.getDate()} (${w})`;
+        if (listDateOffset === 0) label = `今日 ・ ${base}`;
+        else if (listDateOffset === -1) label = `昨日 ・ ${base}`;
+        else label = base;
+      } else if (currentListRange === 'week') {
+        const sunday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() + listDateOffset * 7, 0, 0, 0, 0);
+        const saturday = new Date(sunday.getFullYear(), sunday.getMonth(), sunday.getDate() + 6, 0, 0, 0, 0);
+        start = sunday;
+        end = new Date(sunday.getFullYear(), sunday.getMonth(), sunday.getDate() + 7, 0, 0, 0, 0);
+        label = `${sunday.getMonth() + 1}/${sunday.getDate()} – ${saturday.getMonth() + 1}/${saturday.getDate()}`;
+      } else {
+        start = new Date(now.getFullYear(), now.getMonth() + listDateOffset, 1, 0, 0, 0, 0);
+        end = new Date(start.getFullYear(), start.getMonth() + 1, 1, 0, 0, 0, 0);
+        label = `${start.getFullYear()}年 ${start.getMonth() + 1}月`;
+      }
+
+      return { startMs: start.getTime(), endMs: end.getTime(), label };
+    }
+
+    function renderSummaryAndList() {
+      // 上部カードは常に「今日」の合計勉強時間を固定表示
+      const todaySec = getTodayTotalSec();
+      document.getElementById('summary-label').textContent = '今日の合計勉強時間';
+      document.getElementById('summary-total').innerHTML = formatSummaryHTML(todaySec);
+
+      const { startMs, endMs, label } = getListBounds();
+      const filtered = logs
+        .filter(l => (l.startTime || l.endTime) >= startMs && (l.startTime || l.endTime) < endMs)
+        .sort((a, b) => b.startTime - a.startTime);
+
+      document.getElementById('list-date-label').textContent = label;
+
+      const container = document.getElementById('logs-container');
+      const emptyEl = document.getElementById('logs-empty');
+      container.innerHTML = '';
+
+      if (filtered.length === 0) {
+        container.classList.add('hidden');
+        emptyEl.classList.remove('hidden');
+        return;
+      }
+
+      container.classList.remove('hidden');
+      emptyEl.classList.add('hidden');
+
+      if (currentListRange === 'day') {
+        // 1日表示：セッションごとに表示し、修正・削除が可能
+        filtered.forEach(log => {
+          const row = document.createElement('div');
+          row.className = 'flex items-center justify-between px-6 py-4 hover:bg-white/[0.02] transition';
+
+          const dateStr = formatShortDate(log.startTime);
+          const rangeStr = `${formatHM(log.startTime)} – ${formatHM(log.endTime || (log.startTime + log.durationSec * 1000))}`;
+          const durStr = formatDurationText(log.durationSec);
+
+          row.innerHTML = `
+            <button type="button" data-edit="${log.id}" class="flex-1 text-left space-y-0.5 min-w-0 pr-3 focus:outline-none">
+              <div class="flex items-center gap-2.5 text-xs">
+                <span class="text-white/90 font-medium tabular-nums">${dateStr}</span>
+                <span class="text-neutral-400 tabular-nums">${rangeStr}</span>
+              </div>
+            </button>
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" data-edit-btn="${log.id}" class="flex items-center gap-1.5 text-sm font-medium text-white tabular-nums hover:opacity-80 transition">
+                <span>${durStr}</span>
+                <svg class="w-3.5 h-3.5 text-white/35" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z" />
+                </svg>
+              </button>
+              <button type="button" data-del="${log.id}" aria-label="記録を削除" class="p-1.5 text-white/25 hover:text-white/80 transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+          `;
+
+          row.querySelector('[data-edit]').addEventListener('click', () => openEditModal(log));
+          row.querySelector('[data-edit-btn]').addEventListener('click', () => openEditModal(log));
+          row.querySelector('[data-del]').addEventListener('click', () => {
+            openConfirm('この勉強記録を削除しますか？', '削除', () => {
+              logs = logs.filter(item => item.id !== log.id);
+              saveLogs();
+              updateTopTodayMini();
+              renderRecordsView();
+              showToast('削除しました');
+            });
+          });
+
+          container.appendChild(row);
+        });
+      } else {
+        // 1週間・1ヶ月表示：1日ごとの合計時間を合算して表示
+        const dailyMap = new Map();
+        filtered.forEach(log => {
+          const key = formatDateKey(new Date(log.startTime));
+          if (!dailyMap.has(key)) {
+            dailyMap.set(key, { key, sampleTs: log.startTime, totalSec: 0, count: 0 });
+          }
+          const entry = dailyMap.get(key);
+          entry.totalSec += (log.durationSec || 0);
+          entry.count += 1;
+        });
+
+        const dailyList = Array.from(dailyMap.values()).sort((a, b) => b.key.localeCompare(a.key));
+
+        dailyList.forEach(day => {
+          const row = document.createElement('button');
+          row.type = 'button';
+          row.className = 'w-full flex items-center justify-between px-6 py-4 hover:bg-white/[0.03] transition text-left';
+
+          const dateStr = formatShortDate(day.sampleTs);
+          const durStr = formatDurationText(day.totalSec);
+
+          row.innerHTML = `
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="text-sm text-white/90 font-medium tabular-nums">${dateStr}</span>
+              <span class="text-[11px] text-neutral-500 tabular-nums">${day.count}件</span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="text-sm font-medium text-white tabular-nums">${durStr}</span>
+              <svg class="w-4 h-4 text-white/25" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+              </svg>
+            </div>
+          `;
+
+          // タップでその日の「1日」一覧へ移動（個別修正・削除しやすいように）
+          row.addEventListener('click', () => {
+            const now = new Date();
+            const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+            const [y, m, d] = day.key.split('-').map(Number);
+            const targetStart = new Date(y, m - 1, d).getTime();
+            listDateOffset = Math.round((targetStart - todayStart) / 86400000);
+            currentListRange = 'day';
+            updateListRangeTabUI();
+            renderSummaryAndList();
+          });
+
+          container.appendChild(row);
+        });
+      }
+    }
+
+    function formatYAxisTime(val) {
+      if (val === 0) return '0';
+      const h = Math.floor(val / 60);
+      const m = val % 60;
+      if (h > 0 && m > 0) return `${h}時間${m}分`;
+      if (h > 0) return `${h}時間`;
+      return `${m}分`;
+    }
+
+    function renderChart() {
+      const ctx = document.getElementById('studyChart').getContext('2d');
+      if (studyChart) {
+        studyChart.destroy();
+      }
+
+      const now = new Date();
+      const todayKey = formatDateKey(now);
+      const labels = [];
+      const dataMinutes = [];
+      const dayKeys = [];
+
+      // 常に日曜始まり（日〜土）の7日間を表示
+      const sunday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() + chartWeekOffset * 7);
+      const saturday = new Date(sunday.getFullYear(), sunday.getMonth(), sunday.getDate() + 6);
+      document.getElementById('chart-period-label').textContent =
+        `${sunday.getMonth() + 1}/${sunday.getDate()}(日) – ${saturday.getMonth() + 1}/${saturday.getDate()}(土)`;
+
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(sunday.getFullYear(), sunday.getMonth(), sunday.getDate() + i);
+        dayKeys.push(formatDateKey(d));
+        const w = ['日', '月', '火', '水', '木', '金', '土'][d.getDay()];
+        labels.push(`${d.getDate()}(${w})`);
+        dataMinutes.push(0);
+      }
+
+      logs.forEach(log => {
+        const key = formatDateKey(new Date(log.startTime));
+        const idx = dayKeys.indexOf(key);
+        if (idx !== -1) {
+          dataMinutes[idx] += Math.round((log.durationSec || 0) / 60);
+        }
+      });
+
+      // 最初は60分が上限、超えたら60分刻みで自動拡張
+      const maxData = Math.max(0, ...dataMinutes);
+      const yMax = Math.max(60, Math.ceil(maxData / 60) * 60);
+      const yStep = yMax <= 120 ? 30 : 60;
+
+      const barColors = dayKeys.map(key =>
+        key === todayKey ? 'rgba(255, 255, 255, 0.95)' : 'rgba(255, 255, 255, 0.32)'
+      );
+
+      studyChart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [{
+            data: dataMinutes,
+            backgroundColor: barColors,
+            borderRadius: 6,
+            borderSkipped: false,
+            maxBarThickness: 26,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#1E1E1E',
+              titleColor: '#FFFFFF',
+              bodyColor: '#E5E5E5',
+              borderColor: 'rgba(255,255,255,0.12)',
+              borderWidth: 1,
+              padding: 10,
+              displayColors: false,
+              callbacks: {
+                title: (items) => dayKeys[items[0].dataIndex].replace(/-/g, '/'),
+                label: (item) => formatYAxisTime(item.parsed.y) || '0分',
+              },
+            },
+          },
+          scales: {
+            x: {
+              grid: { display: false },
+              border: { display: false },
+              ticks: {
+                color: '#A3A3A3',
+                font: { size: 10 },
+                autoSkip: false,
+                maxRotation: 0,
+              },
+            },
+            y: {
+              beginAtZero: true,
+              max: yMax,
+              border: { display: false },
+              grid: {
+                color: 'rgba(255, 255, 255, 0.08)',
+              },
+              ticks: {
+                stepSize: yStep,
+                color: '#A3A3A3',
+                font: { size: 10 },
+                callback: (val) => formatYAxisTime(val),
+              },
+            },
+          },
+        },
+      });
+    }
+
+    // ------------------------------------------------------------
+    // フォーマット用ユーティリティ
+    // ------------------------------------------------------------
+    function formatHMS(sec) {
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      const pad = n => String(n).padStart(2, '0');
+      return `${pad(h)}:${pad(m)}:${pad(s)}`;
+    }
+
+    function formatDurationText(sec) {
+      if (sec < 60) return `${sec}秒`;
+      const totalMin = Math.floor(sec / 60);
+      const h = Math.floor(totalMin / 60);
+      const m = totalMin % 60;
+      if (h > 0 && m > 0) return `${h}時間${m}分`;
+      if (h > 0) return `${h}時間`;
+      return `${m}分`;
+    }
+
+    function formatSummaryHTML(sec) {
+      const totalMin = Math.floor(sec / 60);
+      const h = Math.floor(totalMin / 60);
+      const m = totalMin % 60;
+      if (h > 0) {
+        return `${h}<span class="text-base text-textMuted font-normal mx-1">時間</span>${m}<span class="text-base text-textMuted font-normal ml-1">分</span>`;
+      }
+      return `${totalMin}<span class="text-base text-textMuted font-normal ml-1">分</span>`;
+    }
+
+    function formatDateKey(d) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+
+    function formatShortDate(ts) {
+      const d = new Date(ts);
+      const w = ['日', '月', '火', '水', '木', '金', '土'][d.getDay()];
+      return `${d.getMonth() + 1}/${d.getDate()}(${w})`;
+    }
+
+    function formatHM(ts) {
+      const d = new Date(ts);
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+
+    function showToast(text) {
+      const toast = document.getElementById('toast');
+      document.getElementById('toast-text').textContent = text;
+      toast.classList.remove('opacity-0', '-translate-y-2');
+      toast.classList.add('opacity-100', 'translate-y-0');
+
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove('opacity-100', 'translate-y-0');
+        toast.classList.add('opacity-0', '-translate-y-2');
+      }, 2000);
+    }
+
+    function openConfirm(message, okLabel, onConfirm) {
+      document.getElementById('confirm-message').innerHTML = message.replace(/\n/g, '<br>');
+      document.getElementById('confirm-ok').textContent = okLabel || 'OK';
+      confirmHandler = onConfirm;
+      const modal = document.getElementById('confirm-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeConfirm() {
+      const modal = document.getElementById('confirm-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      confirmHandler = null;
+    }
+
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>
